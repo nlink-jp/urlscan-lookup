@@ -40,7 +40,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 | 結果を書き出せない | `network_error` | `internal_error`（mcptool） | — |
 
    - 文言は、いまの文をそのまま使う（検査の文も、そのまま）。必須の引数の無い呼び出しは mcptool が断るので、文言が `provide '…'` から mcptool の `missing required argument "…"` になる（空文字列の引数は、いまの文のまま）。
-   - `scan_url` の `url`・`visibility` と、`get_screenshot` の `uuid` の検査は、エンジンが呼ばれる前に、エンジンと同じ順・同じ関数（`validate.URL`・`validate.Visibility`・`validate.UUID`）でハンドラが行う。どの引数の誤りかを名指すためである。`get_result`・`search` は、エンジンが断りうる引数が 1 つ（`uuid`・`query`）しかないので、ハンドラは検査をせず、エンジンの誤りをその名前で返す。同じ関数を呼ぶので、CLI と MCP の受け入れは分かれない。
+   - `scan_url` の `url`・`visibility` と、`get_screenshot` の `uuid` の検査は、エンジンが呼ばれる前に、エンジンと同じ順・同じ関数（`validate.URL`・`validate.Visibility`・`validate.UUID`）でハンドラが行う。どの引数の誤りかを名指すためである。`get_result` は、エンジンが断りうる引数が 1 つ（`uuid`）しかないので、ハンドラは検査をせず、エンジンの誤りをその名前で返す。`search` の引数はエンジンが断らず、断りうるのはハンドラ自身の空の `query` の検査だけである。同じ関数を呼ぶので、CLI と MCP の受け入れは分かれない。
    - `visibility` を省いた `scan_url` は、設定の既定を使う。既定は設定を読むときに検査する（下の「見つけた不具合」）。
    - `get_screenshot` の画像は、文の block（mcptool が値を書くのと同じ 1 行の JSON）と image の block を `mcptool.Blocks` で返す。
 3. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(e, cfg, version)` でサーバを作り、`serve.Run` で動かす。`mcp.Serve`・`notifyContext`・`mcpStdin`・`mcpStdout` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行い、入出力は `serve.Options` で渡す。mcptool の既定の選択肢（`Workers` 1、`QueueDepth` 256、Warn 以上を stderr に出すログ）は、いままでの値と同じである（ADR-0002 の決定 2）。取り消しは、これまでどおり呼び出しの ctx で urlscan.io への要求を止める（ADR-0002 の決定 5）。

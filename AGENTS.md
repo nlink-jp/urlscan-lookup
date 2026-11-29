@@ -95,8 +95,8 @@ internal/mcp/           MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, b
   (`TestUsageHasARowForEveryCode`). `scan_url` checks `url` and `visibility`,
   and `get_screenshot` `uuid`, with the engine's own `validate` functions
   before calling it, so the error names the argument; keep that order the
-  engine's. `get_result` and `search` have one refusable argument each and
-  name it from the engine's error. Tests run on
+  engine's. `get_result` names `uuid` from the engine's error; `search`'s
+  only refusal is the handler's own empty-`query` check. Tests run on
   `mcptool/tooltest` (`clienttest_test.go`: `openWith`, `toolErr`,
   `serveOverClient` for the tests written as request lines, the probe matrix,
   the schema contract); compare codes and messages whole —
