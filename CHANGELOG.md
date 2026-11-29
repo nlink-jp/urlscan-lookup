@@ -4,6 +4,8 @@ All notable changes to urlscan-lookup are documented here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
 ### Changed
 
 - **The MCP tools run on the organization's tool-conventions module,
