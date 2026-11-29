@@ -23,8 +23,9 @@ All notable changes to urlscan-lookup are documented here.
     block included, and `<`, `>` and `&` arrive unescaped: in result values
     (the scanned and final URLs, `server`, `asn_name`, `tags`, `brands`,
     `categories`, `related_domains`, search rows, `raw`) and in error
-    messages that carry urlscan.io's error text, a request URL, or the
-    caller's URL. The values are the same.
+    messages that carry urlscan.io's error text, a request URL, the
+    caller's URL, or the decoder's complaint about a body that is not JSON
+    (an HTML page's `<`). The values are the same.
   - With several problems in one call, the first one reported may change
     (unknown → missing → type).
 

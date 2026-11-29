@@ -1,9 +1,3 @@
-// Package mcp serves urlscan-lookup's urlscan.io lookups as Model Context
-// Protocol tools over stdio. The protocol — both eras, framing, versions,
-// cancellation — is nlink-jp/mcp's (organization ADR-030, ADR-0002); the tool
-// conventions — argument decoding, structured errors, results, serving — are
-// nlink-jp/mcptool's (organization ADR-031, ADR-0003). This package holds the
-// tools, their schemas and their error codes.
 package mcp
 
 import (
