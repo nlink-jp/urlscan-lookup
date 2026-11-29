@@ -4,6 +4,15 @@ All notable changes to urlscan-lookup are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- **A redirect to another host no longer carries the API key.** net/http
+  forwards a custom header such as `API-Key` to whatever host a redirect
+  names, so an answer redirecting elsewhere would have sent the key there.
+  A redirect to another host now drops the key, and one from https to http
+  is refused; a redirect within the API's own host works as before. This
+  covers the CLI and the MCP server alike.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

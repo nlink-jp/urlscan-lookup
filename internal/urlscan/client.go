@@ -84,7 +84,7 @@ type Client struct {
 // NewClient returns a Client with sane defaults.
 func NewClient(baseURL, key, userAgent string, timeout time.Duration) *Client {
 	return &Client{
-		HTTP:       &http.Client{Timeout: timeout},
+		HTTP:       &http.Client{Timeout: timeout, CheckRedirect: keyStaysHome},
 		BaseURL:    baseURL,
 		Key:        key,
 		UserAgent:  userAgent,
@@ -257,7 +257,26 @@ func (c *Client) client() Doer {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return &http.Client{CheckRedirect: keyStaysHome}
+}
+
+// keyStaysHome is the clients' redirect policy. net/http forwards a custom
+// header such as API-Key to whatever host a redirect names — it strips only
+// Authorization and Cookie — so a redirect to another host drops the key, and
+// one from https to http is refused. A redirect within the API's own host
+// keeps working, key and all.
+func keyStaysHome(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("urlscan: stopped after 10 redirects")
+	}
+	first := via[0]
+	if first.URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("urlscan: refused a redirect from https to " + req.URL.Scheme)
+	}
+	if req.URL.Host != first.URL.Host {
+		req.Header.Del("API-Key")
+	}
+	return nil
 }
 
 // backoff waits before a retry: honors Retry-After (seconds) when present,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,79 @@ func TestATruncatedOrOversizedBodyIsAFailure(t *testing.T) {
 	c = newTestClient(&fakeDoer{responses: []*http.Response{exact}})
 	if png, err := c.Screenshot(context.Background(), "01234567-89ab-cdef-0123-456789abcdef"); err != nil || len(png) != MaxResponseBytes {
 		t.Fatalf("a body at the ceiling: %d bytes, %v", len(png), err)
+	}
+}
+
+// A redirect to another host does not carry the key: net/http forwards a
+// custom header such as API-Key to whatever host a redirect names (it strips
+// only Authorization and Cookie). A redirect within the API's own host still
+// works, with the key.
+func TestARedirectToAnotherHostDropsTheKey(t *testing.T) {
+	const key = "k3y-SECRET-value"
+	var gotKey []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = append(gotKey, r.Header.Get("API-Key"))
+		_, _ = w.Write([]byte(`{"total":0,"results":[]}`))
+	}))
+	defer elsewhere.Close()
+	var sameHostKey string
+	var api *httptest.Server
+	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/moved/api/v1/search/":
+			sameHostKey = r.Header.Get("API-Key")
+			_, _ = w.Write([]byte(`{"total":0,"results":[]}`))
+		case "/api/v1/search/":
+			if r.URL.Query().Get("q") == "away" {
+				http.Redirect(w, r, elsewhere.URL+"/api/v1/search/", http.StatusFound)
+				return
+			}
+			http.Redirect(w, r, api.URL+"/moved/api/v1/search/", http.StatusFound)
+		}
+	}))
+	defer api.Close()
+	c := NewClient(api.URL, key, "test", 5*time.Second)
+	c.MaxRetries = 0
+	_, _, _ = c.Search(context.Background(), "away", 1, "")
+	for _, k := range gotKey {
+		if k != "" {
+			t.Errorf("the key reached the host the redirect named: %q", k)
+		}
+	}
+	if _, _, err := c.Search(context.Background(), "here", 1, ""); err != nil {
+		t.Fatalf("a same-host redirect failed: %v", err)
+	}
+	if sameHostKey != key {
+		t.Errorf("a same-host redirect lost the key: %q", sameHostKey)
+	}
+}
+
+// The redirect policy itself: another host loses the key, the same host keeps
+// it, a downgrade to http is refused, and the chain is bounded.
+func TestKeyStaysHome(t *testing.T) {
+	mk := func(u string) *http.Request {
+		r, err := http.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("API-Key", "k")
+		return r
+	}
+	first := mk("https://urlscan.io/api/v1/search/")
+	if r := mk("https://cdn.example/x"); keyStaysHome(r, []*http.Request{first}) != nil || r.Header.Get("API-Key") != "" {
+		t.Error("a redirect to another host kept the key")
+	}
+	if r := mk("https://urlscan.io/other"); keyStaysHome(r, []*http.Request{first}) != nil || r.Header.Get("API-Key") != "k" {
+		t.Error("a redirect within the host lost the key")
+	}
+	if keyStaysHome(mk("http://urlscan.io/x"), []*http.Request{first}) == nil {
+		t.Error("a redirect from https to http was followed")
+	}
+	via := make([]*http.Request, 10)
+	for i := range via {
+		via[i] = first
+	}
+	if keyStaysHome(mk("https://urlscan.io/x"), via) == nil {
+		t.Error("an eleventh redirect was followed")
 	}
 }
