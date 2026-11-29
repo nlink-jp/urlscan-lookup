@@ -2,7 +2,11 @@ package mcp
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -55,8 +59,7 @@ func TestManualNamesEveryTool(t *testing.T) {
 // two halves, so the contradiction shipped in a release.
 //
 // The phrasing is banned as a class, not as a sentence: every tool is checked
-// (TestUnknownArgumentIsRefusedByName and
-// TestGetScreenshotRefusesAnUnknownArgument), so any wording that carves one
+// (TestUnknownArgumentIsRefusedByName, get_screenshot among its cases), so any wording that carves one
 // out is false by construction. Describing the withdrawn exemption in the past
 // tense stays allowed — that is history, and the file does it deliberately.
 func TestManualClaimsNoExemptionFromStrictArguments(t *testing.T) {
@@ -69,5 +72,44 @@ func TestManualClaimsNoExemptionFromStrictArguments(t *testing.T) {
 	shipped := "Note `get_screenshot` does not yet check this."
 	if !exemption.MatchString(shipped) {
 		t.Errorf("the pattern no longer matches the wording it exists for: %q", shipped)
+	}
+}
+
+// Every code a tool can fail with has a row in the recovery table: mcptool's
+// own, and each Code constant of codes.go, read from the source so a new
+// one cannot slip past. A row is matched with its closing backtick, so
+// invalid_argument would not pass for invalid_arguments.
+func TestUsageHasARowForEveryCode(t *testing.T) {
+	codes := []string{"invalid_arguments", "missing_argument", "internal_error"}
+	af, err := parser.ParseFile(token.NewFileSet(), "codes.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast.Inspect(af, func(n ast.Node) bool {
+		if vs, ok := n.(*ast.ValueSpec); ok {
+			for i, name := range vs.Names {
+				if strings.HasPrefix(name.Name, "Code") && i < len(vs.Values) {
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok {
+						v, _ := strconv.Unquote(lit.Value)
+						codes = append(codes, v)
+					}
+				}
+			}
+		}
+		return true
+	})
+	if len(codes) < 4 {
+		t.Fatalf("read no codes from codes.go: %v", codes)
+	}
+	for _, code := range codes {
+		if !strings.Contains(usageMarkdown, "| `"+code+"` |") {
+			t.Errorf("usage.md's recovery table has no row for %q", code)
+		}
+	}
+	// And no row for a code nothing answers with.
+	for _, retired := range []string{"invalid_input", "timeout"} {
+		if strings.Contains(usageMarkdown, "| `"+retired+"`") {
+			t.Errorf("usage.md still has a row for %q, which no tool answers with", retired)
+		}
 	}
 }

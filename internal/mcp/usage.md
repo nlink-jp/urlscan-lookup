@@ -83,11 +83,14 @@ Returns this manual. No arguments.
 
 ## Arguments are strict
 
-`scan_url`, `get_result`, `search`, `get_quota` and `get_usage` refuse an
-argument they do not declare, naming it: `arguments: json: unknown field
-"visibilty"`. A wrong-typed argument is refused the same way. Nothing runs
-before the arguments decode, so a rejected call submits no scan and spends no
-quota — fix the name or the type and call again.
+Every tool refuses an argument it does not declare, naming it:
+`invalid_arguments` with the message `unknown argument "visibilty"` and
+`details.argument` set to `visibilty`. Names match exactly, case included —
+`URL` is not `url`. A wrong-typed argument is refused the same way
+(`argument "size" must be an integer`), and a required argument left out is
+`missing_argument` naming it. Nothing runs before the arguments decode, so a
+rejected call submits no scan and spends no quota — fix the name or the type
+and call again.
 
 This is the enforcing half of the closed schemas (org ADR-021 §4), and
 `visibility` is why it matters most here: a misspelt one used to fall back to
@@ -102,17 +105,17 @@ nothing left there to be lenient about.
 
 ## Errors
 
-Tool errors are structured JSON: `{"code": "...", "message": "..."}`.
+Tool errors are structured JSON: `{"code": ..., "message": ..., "details": ...}`;
+an argument error names the argument in `details.argument`.
 
 | code | meaning | recovery |
 |------|---------|----------|
-| `invalid_input` | The URL/UUID/query failed the safety gate. Nothing was sent to the network. | Fix the argument (URL must be http/https; uuid must be the 36-char form). |
-| `invalid_input` + `arguments: json: unknown field "…"` | An argument name this tool does not declare — usually a typo. Nothing was sent to the network and no quota was spent. | Fix the spelling and call again; the named field is the offending one. Every tool answers this way, `get_screenshot` included. |
-| `invalid_input` + `arguments: json: cannot unmarshal …` | An argument of the wrong JSON type (`tags` is an array, `size` an integer, `refresh` a boolean). | Check the argument's type in the tool list above and call again. |
+| `invalid_arguments` | An argument this tool does not declare (names match exactly, case included — usually a typo), one of the wrong JSON type (`tags` is an array, `size` an integer, `refresh`/`inline` booleans), or a value that failed the safety gate (`url` must be http/https with a host; `uuid` the 36-character form; `visibility` private, unlisted or public); `details.argument` names it. Nothing was sent to the network and no quota was spent. | Fix that argument and call again: the message names the specific problem. Every tool answers this way, `get_screenshot` included. |
+| `missing_argument` | A required argument (`url`, `uuid`, `query`) was left out; `details.argument` names it. | Give it. |
+| `internal_error` | A failure of the server's own (a result that could not be encoded). | Report it; calling again will not help. |
 | `no_api_key` | No urlscan API key is configured. | Set `URLSCAN_API_KEY` (a free-plan key) and restart the server. |
 | `rate_limited` | A per-action free-plan quota is exhausted (HTTP 429). | Wait for the window to reset; call get_quota to see remaining. Only 200s consume quota. |
 | `not_ready` | The screenshot is not generated yet. | The scan may still be running or produced none; poll get_result first. |
 | `gone` | The scan result was deleted (HTTP 410). | Nothing to fetch; submit a fresh scan if needed. |
-| `timeout` | A polled scan did not finish within the budget. | The scan may still complete; fetch it later with get_result by uuid. |
 | `network_error` | urlscan was unreachable or answered abnormally. | Retry later; avoid rapid retries — the cache exists for a reason. |
 | `too_large` | A urlscan.io answer was larger than 64 MiB, the most this server reads. | Not transient: narrow the request (a search with a smaller `size`). A screenshot this large is not an error — it comes back as `screenshot_url`. |

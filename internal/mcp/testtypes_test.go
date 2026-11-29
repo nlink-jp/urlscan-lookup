@@ -15,3 +15,17 @@ type response struct {
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
 }
+
+// toolResult is a tools/call result as the tests read it.
+type toolResult struct {
+	Content []contentItem `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+// contentItem is one content block as the tests read it.
+type contentItem struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}

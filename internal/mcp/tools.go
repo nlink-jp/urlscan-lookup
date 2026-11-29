@@ -8,8 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/urlscan-lookup/internal/config"
 	"github.com/nlink-jp/urlscan-lookup/internal/engine"
@@ -41,111 +42,6 @@ func obj(props map[string]any, required ...string) map[string]any {
 		s["required"] = required
 	}
 	return s
-}
-
-// decodeArgs decodes a tool's arguments strictly: an argument the tool does not
-// declare is refused by name, and a malformed argument object is refused rather
-// than read as an empty one.
-//
-// obj() above is only the declared half of org ADR-021 §4 — what a
-// schema-checking client refuses before the call. This is the half that
-// actually refuses, and it is needed because not every client checks the
-// schema. The `_ = json.Unmarshal` this replaces discarded the decode error as
-// well as the unknown field, so both defects were silent in the same way — and
-// on this server the consequence is the sharpest in the fleet: a misspelt
-// `visibility` fell back to the configured default, so a caller that asked for
-// a private scan and typo'd the argument got whatever the config said, and a
-// caller that deliberately asked for a public one silently did not publish.
-//
-// Every tool goes through this, `get_screenshot` included: its `workspace_root`
-// argument went away with the file it named (ADR-0001), so there is no longer a
-// retired spelling to answer for.
-func decodeArgs(raw json.RawMessage, into any) error {
-	raw = bytes.TrimSpace(raw)
-	// Omitted or null arguments mean the empty object, not an error: a tool
-	// whose arguments are all optional is legitimately called with none.
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	// encoding/json matches names case-insensitively, so "IP" would reach ip.
-	// The schema names every argument exactly; refuse any other spelling by
-	// name, as an undeclared argument is.
-	var names map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &names); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	declared := argNames(into)
-	for n := range names {
-		if !declared(n) {
-			return fmt.Errorf("arguments: json: unknown field %q", n)
-		}
-	}
-	return nil
-}
-
-// argNames reports whether a name is an argument the decode target declares,
-// spelt as declared. A field with an explicit json name accepts that name
-// exactly; a field without one is matched as encoding/json matches it (any
-// case), since no spelling is declared for it; an embedded struct's fields
-// count as the target's own; "-" fields are not arguments. A target that is
-// not a struct (a map, say) declares no names, so every name passes here and
-// is left to the decoder.
-func argNames(into any) func(string) bool {
-	t := reflect.TypeOf(into)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return func(string) bool { return true }
-	}
-	exact := map[string]bool{}
-	var loose []string
-	var walk func(reflect.Type)
-	walk = func(t reflect.Type) {
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, _, _ := strings.Cut(tag, ",")
-			if f.Anonymous && name == "" {
-				ft := f.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
-				}
-				if ft.Kind() == reflect.Struct {
-					walk(ft)
-					continue
-				}
-			}
-			if !f.IsExported() {
-				continue
-			}
-			if name == "" {
-				loose = append(loose, f.Name)
-			} else {
-				exact[name] = true
-			}
-		}
-	}
-	walk(t)
-	return func(n string) bool {
-		if exact[n] {
-			return true
-		}
-		for _, l := range loose {
-			if strings.EqualFold(l, n) {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 // toolsList returns the advertised tool set with JSON Schema for each input.
@@ -202,48 +98,67 @@ func toolsList() []map[string]any {
 	}
 }
 
-// toolsCall dispatches one call by tool name and builds its result.
-func (s *server) toolsCall(ctx context.Context, name string, args json.RawMessage) toolResult {
-	switch name {
-	case "get_usage":
-		// No arguments — which still means "none", not "any".
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		return textResult(false, usageMarkdown)
-	case "scan_url":
-		return s.toolScanURL(ctx, args)
-	case "get_result":
-		return s.toolGetResult(ctx, args)
-	case "search":
-		return s.toolSearch(ctx, args)
-	case "get_screenshot":
-		return s.toolGetScreenshot(ctx, args)
-	case "get_quota":
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		return s.toolGetQuota(ctx)
-	default:
-		// Not reached: the protocol layer refuses a tool it did not register.
-		return textResult(true, "unknown tool: "+name)
+// register adds every tool of toolsList to ms, in order, each with its
+// arguments decoded by mcptool before the handler runs (ADR-0003).
+func (s *server) register(ms *mcptool.Server) error {
+	handlers := map[string]func(t mcptool.Tool) error{
+		"get_usage": func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return mcptool.Text(usageMarkdown), nil })
+		},
+		"scan_url":       func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolScanURL) },
+		"get_result":     func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolGetResult) },
+		"search":         func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolSearch) },
+		"get_screenshot": func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolGetScreenshot) },
+		"get_quota":      func(t mcptool.Tool) error { return mcptool.AddNoArgs(ms, t, s.toolGetQuota) },
 	}
+	for _, def := range toolsList() {
+		name, _ := def["name"].(string)
+		desc, _ := def["description"].(string)
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+		add, ok := handlers[name]
+		if !ok {
+			return fmt.Errorf("tool %s has no handler", name)
+		}
+		if err := add(mcptool.Tool{Name: name, Description: desc, InputSchema: schema}); err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
-func (s *server) toolScanURL(ctx context.Context, args json.RawMessage) toolResult {
-	var a struct {
-		URL        string   `json:"url"`
-		Visibility string   `json:"visibility"`
-		Country    string   `json:"country"`
-		Tags       []string `json:"tags"`
-		Referer    string   `json:"referer"`
-		UserAgent  string   `json:"user_agent"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return errorResult("invalid_input", err.Error())
-	}
+// argErr is an argument error the handler finds: invalid_arguments naming
+// the argument (ADR-0003).
+func argErr(name, msg string) error {
+	return mcptool.NewError(mcptool.CodeInvalidArguments, msg).With("argument", name)
+}
+
+// scanArgs are scan_url's arguments; their names are its schema's.
+type scanArgs struct {
+	URL        string   `json:"url"`
+	Visibility string   `json:"visibility"`
+	Country    string   `json:"country"`
+	Tags       []string `json:"tags"`
+	Referer    string   `json:"referer"`
+	UserAgent  string   `json:"user_agent"`
+}
+
+func (s *server) toolScanURL(ctx context.Context, a scanArgs) (any, error) {
 	if a.URL == "" {
-		return errorResult("invalid_input", "provide 'url' (an http(s) URL to scan)")
+		return nil, argErr("url", "provide 'url' (an http(s) URL to scan)")
+	}
+	// The engine's checks, in its order, before it is called: each names
+	// the argument at fault. A visibility left out is the configured one,
+	// which the configuration has already checked.
+	if _, err := validate.URL(a.URL); err != nil {
+		return nil, argErr("url", err.Error())
+	}
+	if a.Visibility != "" {
+		if _, err := validate.Visibility(a.Visibility); err != nil {
+			return nil, argErr("visibility", err.Error())
+		}
 	}
 	vis := a.Visibility
 	if vis == "" {
@@ -257,97 +172,95 @@ func (s *server) toolScanURL(ctx context.Context, args json.RawMessage) toolResu
 		UserAgent:  a.UserAgent,
 	})
 	if err != nil {
-		return mapError(err)
+		return nil, mapError(err, "url")
 	}
-	return jsonResult(map[string]any{
+	return map[string]any{
 		"status":     "submitted",
 		"uuid":       sub.UUID,
 		"visibility": sub.Visibility,
 		"result_url": sub.Result,
 		"message":    "scan submitted; poll get_result with this uuid (allow ~10s before the first poll)",
-	})
+	}, nil
 }
 
-func (s *server) toolGetResult(ctx context.Context, args json.RawMessage) toolResult {
-	var a struct {
-		UUID    string `json:"uuid"`
-		Refresh bool   `json:"refresh"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return errorResult("invalid_input", err.Error())
-	}
+// resultArgs are get_result's arguments; their names are its schema's.
+type resultArgs struct {
+	UUID    string `json:"uuid"`
+	Refresh bool   `json:"refresh"`
+}
+
+func (s *server) toolGetResult(ctx context.Context, a resultArgs) (any, error) {
 	if a.UUID == "" {
-		return errorResult("invalid_input", "provide 'uuid'")
+		return nil, argErr("uuid", "provide 'uuid'")
 	}
 	res, err := s.e.Result(ctx, a.UUID, a.Refresh)
 	switch {
 	case errors.Is(err, urlscan.ErrNotReady):
-		return jsonResult(map[string]any{"status": "processing", "uuid": a.UUID,
-			"message": "scan is still running; poll again in a few seconds"})
+		return map[string]any{"status": "processing", "uuid": a.UUID,
+			"message": "scan is still running; poll again in a few seconds"}, nil
 	case errors.Is(err, urlscan.ErrGone):
-		return errorResult("gone", "scan result has been deleted")
+		return nil, mcptool.NewError(CodeGone, "scan result has been deleted")
 	case err != nil:
-		return mapError(err)
+		return nil, mapError(err, "uuid")
 	}
-	return jsonResult(res)
+	return res, nil
 }
 
-func (s *server) toolSearch(ctx context.Context, args json.RawMessage) toolResult {
-	var a struct {
-		Query       string `json:"query"`
-		Size        int    `json:"size"`
-		SearchAfter string `json:"search_after"`
-		Refresh     bool   `json:"refresh"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return errorResult("invalid_input", err.Error())
-	}
+// searchArgs are search's arguments; their names are its schema's.
+type searchArgs struct {
+	Query       string `json:"query"`
+	Size        int    `json:"size"`
+	SearchAfter string `json:"search_after"`
+	Refresh     bool   `json:"refresh"`
+}
+
+func (s *server) toolSearch(ctx context.Context, a searchArgs) (any, error) {
 	if a.Query == "" {
-		return errorResult("invalid_input", "provide 'query' (urlscan ElasticSearch syntax)")
+		return nil, argErr("query", "provide 'query' (urlscan ElasticSearch syntax)")
 	}
 	res, err := s.e.Search(ctx, a.Query, a.Size, a.SearchAfter, a.Refresh)
 	if err != nil {
-		return mapError(err)
+		return nil, mapError(err, "query")
 	}
-	return jsonResult(res)
+	return res, nil
 }
 
 // toolGetScreenshot returns a scan's screenshot PNG as MCP image content when
 // it fits the inline budget (config.DefaultScreenshotMaxBytes unless
 // configured); a larger one is reported with its size and its urlscan.io URL.
-func (s *server) toolGetScreenshot(ctx context.Context, args json.RawMessage) toolResult {
-	var a struct {
-		UUID   string `json:"uuid"`
-		Inline *bool  `json:"inline"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return errorResult("invalid_input", err.Error())
-	}
+// screenshotArgs are get_screenshot's arguments; their names are its
+// schema's.
+type screenshotArgs struct {
+	UUID   string `json:"uuid"`
+	Inline *bool  `json:"inline"`
+}
+
+func (s *server) toolGetScreenshot(ctx context.Context, a screenshotArgs) (any, error) {
 	if a.UUID == "" {
-		return errorResult("invalid_input", "provide 'uuid'")
+		return nil, argErr("uuid", "provide 'uuid'")
 	}
 	clean, err := validate.UUID(a.UUID)
 	if err != nil {
-		return errorResult("invalid_input", err.Error())
+		return nil, argErr("uuid", err.Error())
 	}
 	png, err := s.e.Screenshot(ctx, clean)
 	if errors.Is(err, urlscan.ErrNotReady) {
-		return errorResult("not_ready", "screenshot not available (scan still processing or has none)")
+		return nil, mcptool.NewError(CodeNotReady, "screenshot not available (scan still processing or has none)")
 	}
 	if errors.Is(err, urlscan.ErrTooLarge) {
 		// Past the most this server reads, which is past every inline budget:
 		// reported, not delivered, like any screenshot above the budget. Its
 		// exact size is not known, so bytes is absent.
-		return jsonResult(map[string]any{
+		return map[string]any{
 			"uuid":           clean,
 			"inline":         false,
 			"screenshot_url": screenshotURL(s.cfg.BaseURL, clean),
 			"note": fmt.Sprintf("screenshot is larger than %d MiB, the most this server reads; "+
 				"fetch it from screenshot_url", urlscan.MaxResponseBytes>>20),
-		})
+		}, nil
 	}
 	if err != nil {
-		return mapError(err)
+		return nil, mapError(err, "uuid")
 	}
 
 	budget := s.cfg.ScreenshotMaxBytes
@@ -372,15 +285,30 @@ func (s *server) toolGetScreenshot(ctx context.Context, args json.RawMessage) to
 		out["note"] = fmt.Sprintf("screenshot is %d bytes, above the %d-byte inline budget; "+
 			"fetch it from screenshot_url", len(png), budget)
 	}
-	res := jsonResult(out)
-	if inline {
-		res.Content = append(res.Content, contentItem{
-			Type:     "image",
-			Data:     base64.StdEncoding.EncodeToString(png),
-			MimeType: "image/png",
-		})
+	if !inline {
+		return out, nil
 	}
-	return res
+	// The text block, written as mcptool writes a value, then the image.
+	text, err := oneLine(out)
+	if err != nil {
+		return nil, mcptool.NewError(mcptool.CodeInternal, "the result could not be encoded")
+	}
+	return mcptool.Blocks(
+		mcptool.Block{Type: "text", Text: text},
+		mcptool.Block{Type: "image", Data: base64.StdEncoding.EncodeToString(png), MimeType: "image/png"},
+	), nil
+}
+
+// oneLine encodes v as mcptool writes a value: one line, HTML characters
+// kept, no trailing newline.
+func oneLine(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
 // screenshotURL is urlscan.io's own address for a scan's PNG — the same path
@@ -390,43 +318,30 @@ func screenshotURL(baseURL, uuid string) string {
 	return strings.TrimRight(baseURL, "/") + "/screenshots/" + uuid + ".png"
 }
 
-func (s *server) toolGetQuota(ctx context.Context) toolResult {
+func (s *server) toolGetQuota(ctx context.Context) (any, error) {
 	q, err := s.e.Quota(ctx)
 	if err != nil {
-		return mapError(err)
+		return nil, mapError(err, "")
 	}
-	return jsonResult(q)
+	return q, nil
 }
 
-// mapError translates engine/client errors into structured tool errors.
-func mapError(err error) toolResult {
+// mapError gives an engine or client error its code. An invalid input left
+// for the engine to find is the argument named field (ADR-0003).
+func mapError(err error, field string) error {
 	switch {
 	case errors.Is(err, validate.ErrInvalid):
-		return errorResult("invalid_input", err.Error())
+		if field == "" {
+			return mcptool.NewError(mcptool.CodeInvalidArguments, err.Error())
+		}
+		return argErr(field, err.Error())
 	case errors.Is(err, urlscan.ErrNoKey):
-		return errorResult("no_api_key", "no urlscan API key configured (set URLSCAN_API_KEY)")
+		return mcptool.NewError(CodeNoAPIKey, "no urlscan API key configured (set URLSCAN_API_KEY)")
 	case errors.Is(err, urlscan.ErrRateLimited):
-		return errorResult("rate_limited", err.Error())
-	case errors.Is(err, engine.ErrPollTimeout):
-		return errorResult("timeout", err.Error())
+		return mcptool.NewError(CodeRateLimited, err.Error())
 	case errors.Is(err, urlscan.ErrTooLarge):
-		return errorResult("too_large", err.Error())
+		return mcptool.NewError(CodeTooLarge, err.Error())
 	default:
-		return errorResult("network_error", err.Error())
+		return mcptool.NewError(CodeNetworkError, err.Error())
 	}
-}
-
-// errorResult renders a structured tool error: {code, message}.
-func errorResult(code, message string) toolResult {
-	b, _ := json.Marshal(map[string]string{"code": code, "message": message})
-	return textResult(true, string(b))
-}
-
-// jsonResult marshals v into a non-error text result.
-func jsonResult(v any) toolResult {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return errorResult("network_error", fmt.Sprintf("encode result: %v", err))
-	}
-	return textResult(false, string(b))
 }

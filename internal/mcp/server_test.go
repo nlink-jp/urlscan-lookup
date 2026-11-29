@@ -5,16 +5,18 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/urlscan-lookup/internal/cache"
 	"github.com/nlink-jp/urlscan-lookup/internal/config"
 	"github.com/nlink-jp/urlscan-lookup/internal/engine"
 	"github.com/nlink-jp/urlscan-lookup/internal/urlscan"
+	"github.com/nlink-jp/urlscan-lookup/internal/validate"
 )
 
 // fakeClient is a scripted engine.Client for driving the server.
@@ -72,9 +74,7 @@ func driveWith(t *testing.T, fc *fakeClient, tune func(*config.Config), requests
 	if tune != nil {
 		tune(cfg)
 	}
-	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, strings.Join(requests, "\n")+"\n")
+	out := serveOverClient(t, openWith(t, e, cfg, client.Options{}), strings.Join(requests, "\n")+"\n")
 	var resps []response
 	dec := json.NewDecoder(strings.NewReader(out.String()))
 	for dec.More() {
@@ -129,13 +129,17 @@ func TestScanURLReturnsUUID(t *testing.T) {
 	}
 }
 
+// A URL that fails the safety gate is invalid_arguments naming url, with the
+// gate's own message, and nothing is submitted.
 func TestScanURLRejectsBadURL(t *testing.T) {
-	resps := drive(t, &fakeClient{},
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scan_url","arguments":{"url":"ftp://x"}}}`,
-	)
-	m, isErr := toolText(t, resps[0])
-	if !isErr || m["code"] != "invalid_input" {
-		t.Fatalf("want invalid_input error, got %v", m)
+	_, gateErr := validate.URL("ftp://x")
+	if gateErr == nil {
+		t.Fatal("the gate let ftp://x through")
+	}
+	e, cfg := testServer(t, &fakeClient{})
+	te := toolErr(t, openWith(t, e, cfg, client.Options{}), "scan_url", `{"url":"ftp://x"}`)
+	if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "url" || te.Message != gateErr.Error() {
+		t.Fatalf("got %+v, want invalid_arguments naming url with %q", te, gateErr)
 	}
 }
 
@@ -187,7 +191,7 @@ func TestGetScreenshotReturnsImageInline(t *testing.T) {
 	if len(content) != 2 {
 		t.Fatalf("want a text block and an image block, got %d: %+v", len(content), content)
 	}
-	if content[0].Type != "text" || !strings.Contains(content[0].Text, `"inline": true`) {
+	if content[0].Type != "text" || !strings.Contains(content[0].Text, `"inline":true`) {
 		t.Errorf("first block must stay the text metadata: %+v", content[0])
 	}
 	if strings.Contains(content[0].Text, "screenshot_file") {
@@ -219,7 +223,7 @@ func TestGetScreenshotOversizedIsReportedNotDelivered(t *testing.T) {
 	}
 	text := content[0].Text
 	for _, want := range []string{
-		`"inline": false`,
+		`"inline":false`,
 		"screenshot_url",
 		"/screenshots/c1b2a3d4-1111-2222-3333-444455556666.png",
 		"above the",
@@ -260,9 +264,9 @@ func TestGetScreenshotInlineCanBeDeclined(t *testing.T) {
 // rule stated only in prose is re-decided by whoever adds the next tool.
 //
 // The flag is the declared half of the contract — what a schema-checking client
-// refuses before the call. The enforcing half is decodeArgs
-// (DisallowUnknownFields), which refuses an unknown argument that arrives
-// anyway; TestUnknownArgumentIsRefusedByName covers it.
+// refuses before the call. The enforcing half is mcptool, which decodes every
+// call against the schema and refuses an unknown argument that arrives anyway
+// (ADR-0003); TestUnknownArgumentIsRefusedByName covers it.
 func TestEveryToolSchemaIsValidAndClosed(t *testing.T) {
 	b, err := json.Marshal(map[string]any{"tools": toolsList()})
 	if err != nil {
@@ -294,22 +298,11 @@ func TestEveryToolSchemaIsValidAndClosed(t *testing.T) {
 	}
 }
 
-// ADR-030 §7: the server against the three probe clients (legacy only,
-// dual-era, modern only).
-func TestAgainstTheProbeClients(t *testing.T) {
-	e, cfg := testServer(t, &fakeClient{})
-	probeMatrix(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	})
-}
-
 // The client that opens the server receives the instructions — the hint that
 // points it at get_usage — whichever era it opens in.
 func TestOpeningCarriesTheInstructions(t *testing.T) {
 	e, cfg := testServer(t, &fakeClient{})
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, client.Options{})
+	cl := openWith(t, e, cfg, client.Options{})
 	if got := cl.Instructions(); got != Instructions {
 		t.Errorf("instructions = %q, want the package's Instructions", got)
 	}
@@ -327,9 +320,7 @@ func (tooLargeClient) Screenshot(context.Context, string) ([]byte, error) {
 func TestAScreenshotPastTheReadLimitIsReported(t *testing.T) {
 	e, cfg := testServer(t, nil)
 	e.Client = &tooLargeClient{}
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, client.Options{})
+	cl := openWith(t, e, cfg, client.Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	res, err := cl.CallTool(ctx, "get_screenshot", map[string]any{"uuid": "01234567-89ab-cdef-0123-456789abcdef"}, nil)
@@ -338,7 +329,32 @@ func TestAScreenshotPastTheReadLimitIsReported(t *testing.T) {
 	}
 	var block struct{ Text string }
 	_ = json.Unmarshal(res.Content[0], &block)
-	if res.IsError || !strings.Contains(block.Text, `"screenshot_url"`) || !strings.Contains(block.Text, `"inline": false`) || strings.Contains(block.Text, `"bytes"`) {
+	if res.IsError || !strings.Contains(block.Text, `"screenshot_url"`) || !strings.Contains(block.Text, `"inline":false`) || strings.Contains(block.Text, `"bytes"`) {
 		t.Fatalf("isError=%v %s", res.IsError, block.Text)
+	}
+}
+
+// An image block carries no text key at all: a client that reads text would
+// take an empty one for an empty answer. Read raw, since decoding into a
+// struct cannot tell an absent key from an empty one.
+func TestTheImageBlockHasNoTextKey(t *testing.T) {
+	e, cfg := testServer(t, &fakeClient{})
+	res, err := openWith(t, e, cfg, client.Options{}).CallTool(context.Background(), "get_screenshot",
+		map[string]any{"uuid": "c1b2a3d4-1111-2222-3333-444455556666"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Content) != 2 {
+		t.Fatalf("want a text and an image block: %d", len(res.Content))
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(res.Content[1], &keys); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keys["text"]; ok {
+		t.Errorf("the image block carries a text key: %s", res.Content[1])
+	}
+	if string(keys["type"]) != `"image"` || string(keys["mimeType"]) != `"image/png"` {
+		t.Errorf("image block: %s", res.Content[1])
 	}
 }

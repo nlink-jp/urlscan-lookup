@@ -76,11 +76,11 @@ MCP サーバーは、プロトコルの新旧両方の時代を話します。2
 ディスクに何も書きません。詳細は `get_usage` を参照。
 
 **引数は厳格に検査されます.** ツールが宣言していない引数を含む呼び出しは
-`invalid_input` で失敗し、その名前を挙げます（`arguments: json: unknown field
-"visibilty"`）。既定値へのフォールバックがあるため、ここでは影響が最も大きい
+`invalid_arguments` で失敗し、その名前を `details.argument` に挙げます（`unknown argument
+"visibilty"`）。名前は大文字小文字まで正確に照合します。既定値へのフォールバックがあるため、ここでは影響が最も大きい
 引数です——`visibility` の綴り間違いは、設定ファイルの値で公開してしまうか、
 逆に public を意図した呼び出しを何も公開しないまま終わらせていました。型が違う
-引数も同様に拒否され、引数のデコードより前には何も実行しないため、拒否された
+引数も同様に拒否され、必須の引数が無ければ `missing_argument` になります。引数のデコードより前には何も実行しないため、拒否された
 呼び出しはクォータを消費しません。`get_screenshot` も同様に検査されます。この
 ツールの `workspace_root` 引数は、それが指していたファイルとともに無くなったため
 （`docs/ja/adr/0001-screenshots-in-the-response.ja.md`）、寛容に扱うべき廃止綴りは
@@ -95,7 +95,8 @@ make build-all   # 全プラットフォームをクロスコンパイル
 ```
 
 Go 1.27.4+。サードパーティ製の依存なし — 標準ライブラリと、MCP のプロトコルを担う組織の共通モジュール
-[nlink-jp/mcp](https://github.com/nlink-jp/mcp) だけを使います。
+[nlink-jp/mcp](https://github.com/nlink-jp/mcp) と、ツールの作法（引数の読み取り・構造化されたエラー・起動）を担う
+[nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) だけを使います。
 
 ## 設定
 

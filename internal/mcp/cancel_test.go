@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"testing"
 	"time"
 
@@ -29,16 +28,14 @@ func (w *waitingClient) Submit(ctx context.Context, _ urlscan.SubmitRequest) (*u
 	}
 }
 
-// notifications/cancelled reaches the urlscan request: toolsCall passes the
+// notifications/cancelled reaches the urlscan request: mcptool passes the
 // handler's ctx on. A fixed context.Background() let the request run to its
 // end after the caller had gone.
 func TestACancelledCallCancelsTheEngine(t *testing.T) {
 	e, cfg := testServer(t, nil)
 	wc := &waitingClient{cancelled: make(chan error, 1)}
 	e.Client = wc
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, client.Options{CancelNotice: true})
+	cl := openWith(t, e, cfg, client.Options{CancelNotice: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if _, err := cl.CallTool(ctx, "scan_url", json.RawMessage(`{"url":"https://example.com"}`), nil); err == nil {

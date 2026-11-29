@@ -4,6 +4,36 @@ All notable changes to urlscan-lookup are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0003, organization ADR-031): arguments are decoded
+  before a tool runs and the server is run by mcptool's `serve.Run`. What a
+  client sees:
+  - **Argument errors have mcptool's two codes**: `url`, `uuid` or `query`
+    left out (or `null`) is `missing_argument`; an empty one, a URL or UUID
+    that fails the safety gate, a `visibility` that is none of private,
+    unlisted and public, an unknown argument or a wrong type is
+    `invalid_arguments` — in place of `invalid_input`. `details.argument`
+    names the argument; the messages are today's, except that a missing one
+    is worded `missing required argument "…"` and an unknown or wrong-typed
+    one `unknown argument "…"` / `argument "…" must be …`. `no_api_key`,
+    `rate_limited`, `too_large`, `gone`, `not_ready` and `network_error` stay.
+  - Results are JSON on one line (no indentation), `get_screenshot`'s text
+    block included, and `<`, `>` and `&` arrive unescaped: in result values
+    (the scanned and final URLs, `server`, `asn_name`, `tags`, `brands`,
+    `categories`, `related_domains`, search rows, `raw`) and in error
+    messages that carry urlscan.io's error text, a request URL, or the
+    caller's URL. The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Removed
+
+- The `timeout` row of the manual's recovery table, and the code behind it:
+  no MCP tool polls (only the CLI's `scan` does), so none ever answered with
+  it.
+
 ### Security
 
 - **A redirect to another host no longer carries the API key.** net/http
@@ -21,6 +51,8 @@ All notable changes to urlscan-lookup are documented here.
   omitted `visibility` was refused as if the caller had passed a bad
   argument. The CLI and the MCP server now stop at start, naming the setting.
   The value is still read case-insensitively and with spaces trimmed.
+- A result that could not be encoded was coded `network_error`; it is
+  `internal_error`.
 
 ## [0.5.0] - 2026-11-28
 

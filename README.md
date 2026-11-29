@@ -81,12 +81,14 @@ urlscan.io URL. This server writes nothing to disk. Call `get_usage` for the
 full reference.
 
 **Arguments are checked strictly.** A call carrying an argument a tool does not
-declare fails with `invalid_input`, naming it — `arguments: json: unknown field
-"visibilty"` — rather than running without it. That default-fallback is why it
+declare fails with `invalid_arguments`, naming it in `details.argument` —
+`unknown argument "visibilty"` — rather than running without it. Names match
+exactly, case included. That default-fallback is why it
 matters here: a misspelt `visibility` used to publish whatever the config said,
 or silently not publish a scan the caller asked to make public. Wrong-typed
-arguments are refused the same way, and nothing runs before the arguments
-decode, so a rejected call spends no quota. Every tool is checked this
+arguments are refused the same way, a required one left out is
+`missing_argument`, and nothing runs before the arguments decode, so a
+rejected call spends no quota. Every tool is checked this
 way, `get_screenshot` included: its `workspace_root` argument went away with the
 file it named (see `docs/en/adr/0001-screenshots-in-the-response.md`), so there
 is no retired spelling left to be lenient about.
@@ -100,8 +102,9 @@ make build-all   # cross-compile all platforms
 ```
 
 Go 1.27.4+. No third-party dependencies — the standard library, plus the
-organization's module [nlink-jp/mcp](https://github.com/nlink-jp/mcp) for the MCP
-protocol.
+organization's modules [nlink-jp/mcp](https://github.com/nlink-jp/mcp) for the MCP
+protocol and [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) for the tool
+conventions (argument decoding, structured errors, serving).
 
 ## Configuration
 
