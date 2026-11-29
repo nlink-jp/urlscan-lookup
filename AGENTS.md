@@ -24,7 +24,8 @@ make verify-release  # gate: notarized, fresh, runs at this version, clean linux
 
 Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
 modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
-protocol, organization ADR-030; ADR-0002). A urlscan.io
+protocol, organization ADR-030, ADR-0002; `github.com/nlink-jp/mcptool` for the
+tool conventions, organization ADR-031, ADR-0003). A urlscan.io
 free-plan API key is required at runtime (`URLSCAN_API_KEY`).
 
 ## Layout
@@ -41,7 +42,8 @@ internal/config/        Sectioned-TOML subset + env/flag resolution.
 internal/engine/        Ties validate+client+cache. Submit and Poll are separate
                         (async job style); Result/Search/Quota are cache-aware.
 internal/app/           CLI: dispatch, scan/search/result/screenshot/quota/cache/mcp, output.
-internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0002)
+internal/mcp/           MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0002, ADR-0003)
+  codes.go              The tool error codes (the manual's recovery table lists each).
   usage.md              Embedded get_usage manual.
 ```
 
@@ -77,22 +79,34 @@ internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras
   workspace here; if a future tool's *product* is a file, that is ADR-021's
   `work_dir`, which is a different thing.
   An image content block must not carry an empty `text` key: a client that only
-  reads text would see an empty answer, which is why `contentItem`'s fields are
-  `omitempty`.
+  reads text would see an empty answer. mcptool's `Block` omits empty fields;
+  `TestTheImageBlockHasNoTextKey` pins it.
 - **No LLM judgment.** Verdicts are urlscan's; analysis is left to the caller.
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0002, organization ADR-030 §6).
-  `internal/mcp` never handles `initialize` or `server/discover` itself: `Serve`
-  registers `toolsList()` on a `server.ToolServer` and each handler calls
-  `toolsCall`. Tests replay their requests through the module's `client`
-  (`clienttest_test.go`) and run its three probe clients; do not write the
-  handshake by hand in a test. Before initialize, `tools/*` is -32602 — the
-  module's rule, not a defect. Argument names are matched exactly
-  (`decodeArgs`, `argNames`).
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0002, ADR-0003; organization ADR-030, ADR-031). `internal/mcp` never
+  handles `initialize` or decodes arguments itself: `New` registers
+  `toolsList()` with `mcptool.Add` / `AddNoArgs` (the argument structs' names
+  must be the schema's — registration checks it), and `cmdMCP` runs it with
+  `serve.Run`. Handlers return values, or `*mcptool.Error` with a code from
+  `codes.go`; a new failure gets a code and a row in usage.md's recovery table
+  (`TestUsageHasARowForEveryCode`). A handler checks `url`, `visibility` and
+  `uuid` with the engine's own `validate` functions before calling it, so the
+  error names the argument; keep that order the engine's. Tests run on
+  `mcptool/tooltest` (`clienttest_test.go`: `openWith`, `toolErr`,
+  `serveOverClient` for the tests written as request lines, the probe matrix,
+  the schema contract); compare codes and messages whole —
+  `invalid_arguments` contains `invalid_argument`. Before initialize,
+  `tools/*` is -32602 — the module's rule, not a defect.
 
 - The auth header name is **`API-Key`** exactly — urlscan rejects `x-api-key`.
+- **A redirect must not carry the key.** net/http forwards every header but
+  `Authorization` and `Cookie` to a redirect's host, `API-Key` included. The
+  client's `CheckRedirect` (`keyStaysHome`) drops the key for another host and
+  refuses https → http; `TestARedirectToAnotherHostDropsTheKey` pins it. Keep
+  it when touching the client.
 - `result`/`screenshot` return **HTTP 404 while a scan is still running**
   (→ `ErrNotReady`, surfaced as "processing"), **410 when deleted** (→ `ErrGone`).
 - Only **HTTP 200** responses consume quota; a 429 does not.
@@ -105,25 +119,24 @@ internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras
   metadata (`features`, `queryableFields`, `maxSearchResults`, a nested `files`
   object); the client extracts only objects carrying a `day` window.
 - `search` on a free key sees only public scans (`queryVisibility: ["public"]`).
-- **Tool schemas are closed and the decoder enforces it.** Every `inputSchema`
+- **Tool schemas are closed and mcptool enforces it.** Every `inputSchema`
   is built by `obj()` in `internal/mcp/tools.go`, which sets
-  `additionalProperties: false` (org ADR-021 §10), and
-  `TestEveryToolSchemaIsValidAndClosed` fails if a tool escapes it — so build a
-  new schema with `obj()`, not a map literal. The flag is only the *declared*
-  half; the enforcing half is `decodeArgs()` beside it
-  (`json.Decoder.DisallowUnknownFields`), which every tool handler decodes
-  through, including the argument-less ones. **A call carrying an argument this
-  server does not declare now fails, naming the field, instead of being
-  silently ignored** — deliberate, per ADR-021 §4, because the schema says what
-  is allowed and the decoder is what actually refuses. `decodeArgs` also stops
-  discarding the decode error, so a wrong-typed argument no longer runs the tool
-  on zero values. Omitted or `null` arguments still mean the empty object. Do
-  not add a `_ = json.Unmarshal` back, and do not add a compatibility shim.
-  **Every handler goes through `decodeArgs`, `get_screenshot` included.** It was
-  the one exemption while its `workspace_root` was thought to need a migration
-  to `work_dir`; the argument was withdrawn instead, along with the file it
-  named, so there is no retired spelling left to answer for. ADR-021's
-  one-release grace has nothing to cover on this server.
+  `additionalProperties: false` (org ADR-021 §10); `mcptool.Add` refuses to
+  register an open schema or one whose names are not the argument struct's.
+  mcptool decodes every call before the handler runs: an undeclared name
+  (in any other case too) or a wrong type is `invalid_arguments` naming it,
+  a required one left out is `missing_argument`, and nothing runs — so a
+  misspelt `visibility` cannot fall back to the configured default. Omitted
+  or `null` arguments still mean the empty object. Do not read raw arguments
+  in a handler. `get_screenshot` is no exception: its `workspace_root` was
+  withdrawn along with the file it named (ADR-0001).
+- **The default visibility is checked when the configuration loads.** A bad
+  `URLSCAN_LOOKUP_VISIBILITY` / `[scan] default_visibility` stops every command
+  at start, as a bad value of any other setting does — not each `scan_url`
+  that omits `visibility`, which would blame the caller's arguments.
+- **No MCP tool polls.** `get_result` fetches once; only the CLI's `scan`
+  calls `engine.Poll`, so `ErrPollTimeout` never reaches a tool and has no
+  code.
 
 ## Status
 

@@ -63,7 +63,7 @@ CTI / IR 実務者と、それを MCP 経由で呼び出す調査エージェン
 
 - **入力検証ゲート（ネットワーク I/O 前に必須）**:
   - `scan` の URL: スキーム `http` / `https` のみ許可、制御文字・CRLF 混入を拒否、ホスト部の存在を確認。
-    通過しなければ CLI exit 2 / MCP `{code:"invalid_input"}`
+    通過しなければ CLI exit 2 / MCP `{code:"invalid_input"}`（ADR-0003 からは `url` を名指しする `invalid_arguments`）
   - `result` / `screenshot` の UUID: urlscan の UUID 形式（RFC 4122）を検証してから API へ投げる
 - **可視性の安全既定**: `scan` は既定 `private`（本人のみ閲覧）。`public`（全世界に公開・索引）は
   `--visibility public` の明示指定でのみ有効。調査対象 URL（攻撃者の資産・被害者を示すパラメータを含みうる）を

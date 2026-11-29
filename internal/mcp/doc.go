@@ -1,5 +1,6 @@
 // Package mcp is urlscan-lookup's stdio MCP server, speaking both eras of the
-// protocol through nlink-jp/mcp's server.ToolServer (ADR-0002), and exposing
+// protocol through nlink-jp/mcp (ADR-0002), on nlink-jp/mcptool's tool
+// conventions (ADR-0003), and exposing
 // the urlscan engine. Scans are asynchronous: scan_url submits and returns the
 // UUID immediately (never blocking the MCP request), and get_result polls —
 // "still processing" is a normal response, not an error. A screenshot comes

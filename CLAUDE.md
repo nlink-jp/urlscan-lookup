@@ -25,7 +25,8 @@ go test ./...    # Same without Makefile
 
 Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
 modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
-protocol, organization ADR-030; ADR-0002).
+protocol, organization ADR-030, ADR-0002; `github.com/nlink-jp/mcptool` for the
+tool conventions, organization ADR-031, ADR-0003).
 
 ## Architecture
 
@@ -37,7 +38,7 @@ internal/cache/         Per-key TTL cache for result/search (scan never cached),
 internal/config/        Sectioned-TOML subset + URLSCAN_LOOKUP_* / URLSCAN_API_KEY env/flag resolution
 internal/engine/        validate → cache → client; Submit/Poll split for async; shared by CLI + MCP
 internal/app/           Dispatch + scan/search/result/screenshot/quota/cache/mcp; --json etc.
-internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0002); async job style
+internal/mcp/           MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0002, ADR-0003); async job style
   usage.md              Embedded get_usage manual
 ```
 
@@ -69,7 +70,8 @@ tests. See above for the dependency rule.
 - **Cache is etiquette.** `result` / `search` use a TTL cache (default 24h) to
   save the low quota. `scan` (new generation) is never cached.
 - **Key is a secret.** `URLSCAN_API_KEY` is canonical; sent via the `API-Key`
-  header (strictly that name); never logged or placed in a URL.
+  header (strictly that name); never logged or placed in a URL, and never sent
+  across a redirect to another host (`keyStaysHome` in the client).
 - **Screenshots come back in the response; nothing is written to disk.**
   `get_screenshot` returns the PNG as MCP image content within a byte budget
   (`screenshot_max_bytes`, 4 MiB default) and above it reports the size and

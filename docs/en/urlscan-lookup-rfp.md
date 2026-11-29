@@ -66,7 +66,7 @@ layer tools.
 
 - **Input validation gate (mandatory before any network I/O)**:
   - `scan` URL: allow only `http` / `https` schemes, reject control chars / CRLF, require a host part.
-    Failing the gate yields CLI exit 2 / MCP `{code:"invalid_input"}`
+    Failing the gate yields CLI exit 2 / MCP `{code:"invalid_input"}` (since ADR-0003 `invalid_arguments` naming `url`)
   - `result` / `screenshot` UUID: validate the urlscan UUID format (RFC 4122) before hitting the API
 - **Safe visibility default**: `scan` defaults to `private` (visible only to you). `public` (published and
   indexed to the whole world) takes effect only with an explicit `--visibility public`. This is the core
