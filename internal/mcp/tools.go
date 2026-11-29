@@ -220,7 +220,8 @@ func (s *server) toolSearch(ctx context.Context, a searchArgs) (any, error) {
 	}
 	res, err := s.e.Search(ctx, a.Query, a.Size, a.SearchAfter, a.Refresh)
 	if err != nil {
-		return nil, mapError(err, "query")
+		// The engine refuses none of search's arguments, so no name is given.
+		return nil, mapError(err, "")
 	}
 	return res, nil
 }
