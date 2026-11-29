@@ -303,3 +303,28 @@ func TestKeyStaysHome(t *testing.T) {
 		t.Error("an eleventh redirect was followed")
 	}
 }
+
+// A Client built without NewClient — no HTTP of its own — falls back to a
+// client with the same redirect policy, so the key cannot leave through it.
+func TestTheFallbackClientKeepsTheRedirectPolicy(t *testing.T) {
+	var gotKey []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = append(gotKey, r.Header.Get("API-Key"))
+		_, _ = w.Write([]byte(`{"total":0,"results":[]}`))
+	}))
+	defer elsewhere.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer api.Close()
+	c := &Client{BaseURL: api.URL, Key: "k3y-SECRET-value"}
+	_, _, _ = c.Search(context.Background(), "away", 1, "")
+	if len(gotKey) == 0 {
+		t.Fatal("the redirect was not followed; the test proves nothing")
+	}
+	for _, k := range gotKey {
+		if k != "" {
+			t.Errorf("the fallback client sent the key across the redirect: %q", k)
+		}
+	}
+}

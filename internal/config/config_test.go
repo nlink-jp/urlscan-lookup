@@ -183,14 +183,26 @@ func TestScreenshotBudgetIsBounded(t *testing.T) {
 // configuration loads. It used to load, and every scan_url without its own
 // visibility was then refused as if the caller's arguments were at fault.
 func TestAnUnknownDefaultVisibilityIsRefusedAtLoad(t *testing.T) {
+	const want = `default visibility "secret" (URLSCAN_LOOKUP_VISIBILITY / [scan] default_visibility): must be private, unlisted, or public`
 	t.Setenv("URLSCAN_LOOKUP_VISIBILITY", "secret")
-	if _, err := Load("/nonexistent/config.toml", 0); err == nil || !strings.Contains(err.Error(), "visibility") {
-		t.Errorf("Load = %v, want a refusal naming visibility", err)
+	if _, err := Load("/nonexistent/config.toml", 0); err == nil || err.Error() != want {
+		t.Errorf("Load = %v, want %q", err, want)
 	}
-	for _, v := range []string{"private", "Unlisted", " public "} {
+	// The same from the file.
+	t.Setenv("URLSCAN_LOOKUP_VISIBILITY", "")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[scan]\ndefault_visibility = \"secret\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, 0); err == nil || err.Error() != want {
+		t.Errorf("Load(file) = %v, want %q", err, want)
+	}
+	// Known values load in any case, trimmed, and are kept canonical.
+	for v, canon := range map[string]string{"private": "private", "Unlisted": "unlisted", " public ": "public"} {
 		t.Setenv("URLSCAN_LOOKUP_VISIBILITY", v)
-		if _, err := Load("/nonexistent/config.toml", 0); err != nil {
-			t.Errorf("visibility %q: %v", v, err)
+		cfg, err := Load("/nonexistent/config.toml", 0)
+		if err != nil || cfg.Visibility != canon {
+			t.Errorf("visibility %q: %v, %+v", v, err, cfg)
 		}
 	}
 }

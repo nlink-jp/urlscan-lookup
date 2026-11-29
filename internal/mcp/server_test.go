@@ -26,15 +26,30 @@ type fakeClient struct {
 	resultErr error
 	result    *urlscan.Result
 	quota     *urlscan.Quota
+
+	// What reached urlscan, recorded so a test can pin it.
+	submitted []urlscan.SubmitRequest
+	searched  []searchCall
+	fetched   int
 }
 
-func (f *fakeClient) Submit(context.Context, urlscan.SubmitRequest) (*urlscan.SubmitResponse, *urlscan.RateLimit, error) {
+// searchCall is one Search as it reached urlscan.
+type searchCall struct {
+	query       string
+	size        int
+	searchAfter string
+}
+
+func (f *fakeClient) Submit(_ context.Context, req urlscan.SubmitRequest) (*urlscan.SubmitResponse, *urlscan.RateLimit, error) {
+	f.submitted = append(f.submitted, req)
 	return f.submit, nil, nil
 }
 func (f *fakeClient) Result(context.Context, string) (*urlscan.Result, *urlscan.RateLimit, error) {
+	f.fetched++
 	return f.result, nil, f.resultErr
 }
-func (f *fakeClient) Search(context.Context, string, int, string) (*urlscan.SearchResult, *urlscan.RateLimit, error) {
+func (f *fakeClient) Search(_ context.Context, q string, size int, after string) (*urlscan.SearchResult, *urlscan.RateLimit, error) {
+	f.searched = append(f.searched, searchCall{q, size, after})
 	return &urlscan.SearchResult{Total: 0}, nil, nil
 }
 func (f *fakeClient) Quota(context.Context) (*urlscan.Quota, *urlscan.RateLimit, error) {
