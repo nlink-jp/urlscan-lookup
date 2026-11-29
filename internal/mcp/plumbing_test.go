@@ -163,3 +163,14 @@ func TestTheToolOrderIsPinned(t *testing.T) {
 		t.Errorf("tools = %v, want %s", names, want)
 	}
 }
+
+// The visibility a scan_url result reports is the one urlscan says it
+// applied, not the one asked for: if they differ, the caller must see it.
+func TestTheReportedVisibilityIsUrlscans(t *testing.T) {
+	fc := &fakeClient{submit: &urlscan.SubmitResponse{UUID: "u1", Visibility: "unlisted"}}
+	e, cfg := testServer(t, fc)
+	got := callText(t, openWith(t, e, cfg, client.Options{}), "scan_url", map[string]any{"url": "https://evil.test/", "visibility": "private"})
+	if !strings.Contains(got, `"visibility":"unlisted"`) {
+		t.Errorf("scan_url = %s, want urlscan's visibility", got)
+	}
+}
