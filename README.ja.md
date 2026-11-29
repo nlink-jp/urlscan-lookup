@@ -114,6 +114,11 @@ urlscan.io API キーが必須です。平文 TOML に置くと秘密情報が�
 | キャッシュ dir | `URLSCAN_LOOKUP_CACHE_DIR` | `~/.cache/urlscan-lookup` |
 | ネットワークタイムアウト（秒） | `URLSCAN_LOOKUP_TIMEOUT_SECONDS` | 30 |
 
+既定可視性（`URLSCAN_LOOKUP_VISIBILITY` または `[scan] default_visibility`）は
+`private`・`unlisted`・`public` のどれかでなければなりません（大文字小文字と前後の空白は問いません）。
+ほかの値では、ほかの設定の誤った値と同じく、MCP サーバーを含むすべてのコマンドが起動の時点で、
+設定の名前を挙げて止まります。
+
 ## データソース
 
 [urlscan.io API v1](https://urlscan.io/docs/api/)。キーは `API-Key` ヘッダで送信し、

@@ -13,6 +13,15 @@ All notable changes to urlscan-lookup are documented here.
   is refused; a redirect within the API's own host works as before. This
   covers the CLI and the MCP server alike.
 
+### Fixed
+
+- **An unknown default visibility is refused when the configuration loads.**
+  `URLSCAN_LOOKUP_VISIBILITY` or `[scan] default_visibility` set to anything
+  but private, unlisted or public used to load, and then every scan that
+  omitted `visibility` was refused as if the caller had passed a bad
+  argument. The CLI and the MCP server now stop at start, naming the setting.
+  The value is still read case-insensitively and with spaces trimmed.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

@@ -120,6 +120,11 @@ default.
 | Cache dir | `URLSCAN_LOOKUP_CACHE_DIR` | `~/.cache/urlscan-lookup` |
 | Network timeout (s) | `URLSCAN_LOOKUP_TIMEOUT_SECONDS` | 30 |
 
+The default visibility (`URLSCAN_LOOKUP_VISIBILITY` or `[scan] default_visibility`)
+must be `private`, `unlisted` or `public` (case and surrounding spaces do not
+matter). Any other value stops every command, the MCP server included, at start,
+naming the setting — as a bad value of any other setting does.
+
 ## Data source
 
 [urlscan.io API v1](https://urlscan.io/docs/api/). The key is sent in the

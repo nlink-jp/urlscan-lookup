@@ -178,3 +178,19 @@ func TestScreenshotBudgetIsBounded(t *testing.T) {
 		})
 	}
 }
+
+// A default visibility the API does not know is refused when the
+// configuration loads. It used to load, and every scan_url without its own
+// visibility was then refused as if the caller's arguments were at fault.
+func TestAnUnknownDefaultVisibilityIsRefusedAtLoad(t *testing.T) {
+	t.Setenv("URLSCAN_LOOKUP_VISIBILITY", "secret")
+	if _, err := Load("/nonexistent/config.toml", 0); err == nil || !strings.Contains(err.Error(), "visibility") {
+		t.Errorf("Load = %v, want a refusal naming visibility", err)
+	}
+	for _, v := range []string{"private", "Unlisted", " public "} {
+		t.Setenv("URLSCAN_LOOKUP_VISIBILITY", v)
+		if _, err := Load("/nonexistent/config.toml", 0); err != nil {
+			t.Errorf("visibility %q: %v", v, err)
+		}
+	}
+}

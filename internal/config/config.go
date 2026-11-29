@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nlink-jp/urlscan-lookup/internal/validate"
 )
 
 const (
@@ -154,6 +156,14 @@ func Load(configPath string, timeoutOverride time.Duration) (*Config, error) {
 	}
 
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+	// A default visibility is the operator's setting, not the caller's: a bad
+	// one is refused here, naming the setting, rather than surfacing as a
+	// refused argument on every scan_url that omits visibility.
+	vis, err := validate.Visibility(cfg.Visibility)
+	if err != nil {
+		return nil, fmt.Errorf("default visibility %q (URLSCAN_LOOKUP_VISIBILITY / [scan] default_visibility): must be private, unlisted, or public", cfg.Visibility)
+	}
+	cfg.Visibility = vis
 	return cfg, nil
 }
 
