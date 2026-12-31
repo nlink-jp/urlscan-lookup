@@ -94,7 +94,7 @@ make test        # go test -race -cover ./...
 make build-all   # 全プラットフォームをクロスコンパイル
 ```
 
-Go 1.27.4+。サードパーティ製の依存なし — 標準ライブラリと、MCP のプロトコルを担う組織の共通モジュール
+Go 1.27.5+。サードパーティ製の依存なし — 標準ライブラリと、MCP のプロトコルを担う組織の共通モジュール
 [nlink-jp/mcp](https://github.com/nlink-jp/mcp) と、ツールの作法（引数の読み取り・構造化されたエラー・起動）を担う
 [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) だけを使います。
 

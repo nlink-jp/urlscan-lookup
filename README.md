@@ -101,7 +101,7 @@ make test        # go test -race -cover ./...
 make build-all   # cross-compile all platforms
 ```
 
-Go 1.27.4+. No third-party dependencies — the standard library, plus the
+Go 1.27.5+. No third-party dependencies — the standard library, plus the
 organization's modules [nlink-jp/mcp](https://github.com/nlink-jp/mcp) for the MCP
 protocol and [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) for the tool
 conventions (argument decoding, structured errors, serving).
